@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>Tasks</title>
+<style>
+body {
+  font-family: Arial, sans-serif;
+  background: #f1f3f4;
+  margin: 0;
+}
+header {
+  background: #fff;
+  padding: 12px 16px;
+  display: flex;
+  gap: 8px;
+  border-bottom: 1px solid #ddd;
+}
+button {
+  padding: 6px 12px;
+  cursor: pointer;
+}
+#content {
+  padding: 16px;
+}
+.folder {
+  background: #fff;
+  border-radius: 6px;
+  padding: 12px;
+  margin-bottom: 12px;
+}
+.folder h3 {
+  margin: 0;
+}
+.desc {
+  font-size: 12px;
+  color: #555;
+}
+.item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}
+.item.done span {
+  text-decoration: line-through;
+  color: #777;
+}
+.sub {
+  margin-left: 20px;
+  margin-top: 6px;
+}
+.hidden {
+  display: none;
+  pointer-events: none;
+}
+.modal {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.modal-content {
+  background: #fff;
+  padding: 16px;
+  width: 320px;
+  border-radius: 6px;
+}
+.modal-content input,
+.modal-content textarea {
+  width: 100%;
+  margin-bottom: 8px;
+}
+.modal {
+  z-index: 1000;
+}
+
+</style>
+</head>
+<body>
+
+<header>
+  <button onclick="openFolder()">Abrir pasta</button>
+  <button onclick="newFolder()">Nova pasta</button>
+  <button onclick="exportTasks()">Exportar</button>
+  <button onclick="importTasks()">Importar</button>
+</header>
+
+<div id="content"></div>
+
+<div id="modal" class="modal hidden"></div>
+
+<script>
+let dirHandle = null;
+let fileHandle = null;
+let data = { folders: [] };
+
+async function openFolder() {
+  dirHandle = await window.showDirectoryPicker();
+  try {
+    fileHandle = await dirHandle.getFileHandle("tasks.json");
+    const file = await fileHandle.getFile();
+    data = JSON.parse(await file.text());
+  } catch {
+    fileHandle = await dirHandle.getFileHandle("tasks.json", { create: true });
+    save();
+  }
+  render();
+}
+
+async function save() {
+  const w = await fileHandle.createWritable();
+  await w.write(JSON.stringify(data, null, 2));
+  await w.close();
+}
+
+function render() {
+  const c = document.getElementById("content");
+  c.innerHTML = "";
+  data.folders.forEach((f, fi) => {
+    const d = document.createElement("div");
+    d.className = "folder";
+    d.innerHTML = `
+      <h3>${f.name}</h3>
+      <div class="desc">${f.desc}</div>
+      <button onclick="newItem(${fi})">Novo item</button>
+      <button onclick="delFolder(${fi})">Excluir pasta</button>
+      <div>
+        ${f.items.filter(i => !i.done)
+          .map(i => itemHTML(fi, i))
+          .join("")}
+      </div>
+
+      ${f.items.some(i => i.done) ? `
+        <details class="sub">
+          <summary>Concluídos</summary>
+          ${f.items.filter(i => i.done)
+            .map(i => itemHTML(fi, i))
+            .join("")}
+        </details>
+      ` : ""}
+
+
+    `;
+    c.appendChild(d);
+  });
+}
+
+
+function itemHTML(fi, item) {
+  return `
+    <div class="item ${item.done ? "done" : ""}">
+      <input type="checkbox" ${item.done ? "checked" : ""}
+        onchange="toggleItem('${item.id}', ${fi})">
+      <span>${item.name}</span>
+      <button onclick="delItem('${item.id}', ${fi})">✕</button>
+    </div>`;
+}
+
+
+function toggleItem(id, fi) {
+  const item = data.folders[fi].items.find(i => i.id === id);
+  item.done = !item.done;
+  save(); render();
+}
+
+
+function delItem(id, fi) {
+  const items = data.folders[fi].items;
+  const index = items.findIndex(i => i.id === id);
+  items.splice(index, 1);
+  save(); render();
+}
+
+
+function delFolder(fi) {
+  if(confirm("Excluir pasta e todos os itens?")){
+    data.folders.splice(fi,1);
+    save(); render();
+  }
+}
+
+function newFolder() {
+  modal(`
+    <h3>Nova pasta</h3>
+    <input id="n" maxlength="20" placeholder="Nome">
+    <textarea id="d" maxlength="200" placeholder="Descrição"></textarea>
+    <button onclick="createFolder()">Criar</button>
+    <button onclick="closeModal()">Cancelar</button>
+  `);
+}
+
+function createFolder() {
+  data.folders.push({
+    name: n.value,
+    desc: d.value,
+    items: []
+  });
+  save(); closeModal(); render();
+}
+
+function newItem(fi) {
+  modal(`
+    <h3>Novo item</h3>
+    <input id="n" maxlength="20" placeholder="Nome">
+    <textarea id="d" maxlength="200" placeholder="Descrição"></textarea>
+    <button onclick="createItem(${fi})">Criar</button>
+    <button onclick="closeModal()">Cancelar</button>
+  `);
+}
+
+function createItem(fi) {
+  data.folders[fi].items.push({
+    id: crypto.randomUUID(),
+    name: n.value,
+    desc: d.value,
+    done: false
+  });
+  save(); closeModal(); render();
+}
+
+
+function modal(html) {
+  const m = document.getElementById("modal");
+  m.innerHTML = `<div class="modal-content">${html}</div>`;
+  m.classList.remove("hidden");
+}
+
+function closeModal() {
+  const m = document.getElementById("modal");
+  m.innerHTML = "";
+  m.classList.add("hidden");
+}
+
+function exportTasks() {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(data,null,2)]));
+  a.download = "tasks.json";
+  a.click();
+}
+
+function importTasks() {
+  const i = document.createElement("input");
+  i.type = "file";
+  i.onchange = async e => {
+    const f = e.target.files[0];
+    data = JSON.parse(await f.text());
+    save(); render();
+  };
+  i.click();
+}
+</script>
+</body>
+</html>
